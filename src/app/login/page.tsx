@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Activity, ArrowRight, Sparkles } from "lucide-react";
 import { useApp } from "@/components/AppProvider";
+import { IS_STATIC_MODE, STATIC_DEMO_FAVORITES, STATIC_DEMO_USER } from "@/lib/static-data";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -17,6 +18,31 @@ export default function LoginPage() {
   const submitLogin = async (loginEmail: string, loginPassword: string) => {
     setError("");
     setLoading(true);
+    if (IS_STATIC_MODE) {
+      const userObj = {
+        ...STATIC_DEMO_USER,
+        email: loginEmail || STATIC_DEMO_USER.email,
+        displayName:
+          loginEmail === STATIC_DEMO_USER.email
+            ? STATIC_DEMO_USER.displayName
+            : loginEmail.split("@")[0] || "Sports Fan",
+      };
+      try {
+        localStorage.setItem("pulsescore_user", JSON.stringify(userObj));
+        if (!localStorage.getItem("pulsescore_favs")) {
+          localStorage.setItem("pulsescore_favs", JSON.stringify(STATIC_DEMO_FAVORITES));
+        }
+      } catch {}
+      await refreshAuth();
+      pushToast({
+        title: `Welcome back, ${userObj.displayName}!`,
+        body: "Signed in on the live interactive demo.",
+        type: "info",
+      });
+      setLoading(false);
+      router.push("/");
+      return;
+    }
     try {
       const res = await fetch("/api/auth/login", {
         method: "POST",

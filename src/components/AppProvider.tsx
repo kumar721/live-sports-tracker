@@ -2,11 +2,19 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type {
+  GameDTO,
   NotificationDTO,
   NotificationPrefsDTO,
   StreamUpdatePayload,
   UserDTO,
 } from "@/lib/types";
+import {
+  createStaticTick,
+  getStaticGames,
+  IS_STATIC_MODE,
+  STATIC_DEMO_FAVORITES,
+  STATIC_DEMO_USER,
+} from "@/lib/static-data";
 
 interface ToastItem {
   id: string;
@@ -67,10 +75,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const userIdRef = useRef<string | null>(null);
+  const staticGamesRef = useRef<GameDTO[]>([]);
 
   useEffect(() => {
     userIdRef.current = user?.id ?? null;
   }, [user]);
+
+  const applyScoreFlash = useCallback((gameId: string, scoringTeamId: string | null | undefined, isLeadChange: boolean) => {
+    if (!scoringTeamId) return;
+    const ts = Date.now();
+    setScoreFlashes((prev) => ({
+      ...prev,
+      [gameId]: { timestamp: ts, teamId: scoringTeamId, isLeadChange },
+    }));
+    setTimeout(() => {
+      setScoreFlashes((prev) => {
+        if (prev[gameId]?.timestamp !== ts) return prev;
+        const next = { ...prev };
+        delete next[gameId];
+        return next;
+      });
+    }, 1600);
+  }, []);
 
   const pushToast = useCallback((toast: Omit<ToastItem, "id">) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -81,7 +107,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refreshNotifications = useCallback(async () => {
-    if (!userIdRef.current) return;
+    if (IS_STATIC_MODE || !userIdRef.current) return;
     try {
       const res = await fetch("/api/notifications", { cache: "no-store" });
       if (!res.ok) return;
@@ -95,6 +121,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refreshAuth = useCallback(async () => {
+    if (IS_STATIC_MODE) {
+      try {
+        const storedUser = localStorage.getItem("pulsescore_user");
+        const storedFavs = localStorage.getItem("pulsescore_favs");
+        const storedPrefs = localStorage.getItem("pulsescore_prefs");
+        if (storedUser) {
+          const parsedUser = JSON.parse(storedUser) as UserDTO;
+          setUser(parsedUser);
+          userIdRef.current = parsedUser.id;
+          const favs = storedFavs ? (JSON.parse(storedFavs) as string[]) : STATIC_DEMO_FAVORITES;
+          setFavoriteTeamIds(new Set(favs));
+          if (storedPrefs) setPreferences(JSON.parse(storedPrefs));
+        } else {
+          setUser(null);
+          userIdRef.current = null;
+          setFavoriteTeamIds(new Set());
+        }
+      } catch {
+        setUser(null);
+      } finally {
+        setAuthLoading(false);
+      }
+      return;
+    }
     try {
       const res = await fetch("/api/auth/me", { cache: "no-store" });
       if (!res.ok) {
@@ -126,8 +176,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     void refreshAuth();
   }, [refreshAuth]);
 
-  // Global real-time SSE connection
+  // Global real-time SSE connection (or in-browser live simulation on GitHub Pages)
   useEffect(() => {
+    if (IS_STATIC_MODE) {
+      staticGamesRef.current = getStaticGames();
+      setSseStatus("live");
+      const timer = setInterval(() => {
+        const res = createStaticTick(staticGamesRef.current);
+        if (!res) return;
+        staticGamesRef.current = res.updatedGames;
+        setLastUpdate(res.payload);
+        applyScoreFlash(
+          res.payload.gameId ?? "",
+          res.payload.scoringTeamId,
+          Boolean(res.payload.isLeadChange)
+        );
+      }, 3500);
+      return () => clearInterval(timer);
+    }
+
     let es: EventSource | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let unmounted = false;
@@ -208,7 +275,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       es?.close();
     };
-  }, [pushToast, refreshNotifications]);
+  }, [applyScoreFlash, pushToast, refreshNotifications]);
 
   const toggleFavorite = useCallback(
     async (teamId: string, teamName?: string) => {
@@ -223,12 +290,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       const isCurrentlyFav = favoriteTeamIds.has(teamId);
       // Optimistic update
-      setFavoriteTeamIds((prev) => {
-        const next = new Set(prev);
-        if (isCurrentlyFav) next.delete(teamId);
-        else next.add(teamId);
-        return next;
-      });
+      const nextFavs = new Set(favoriteTeamIds);
+      if (isCurrentlyFav) nextFavs.delete(teamId);
+      else nextFavs.add(teamId);
+      setFavoriteTeamIds(nextFavs);
+
+      if (IS_STATIC_MODE) {
+        try {
+          localStorage.setItem("pulsescore_favs", JSON.stringify(Array.from(nextFavs)));
+        } catch {}
+        pushToast({
+          title: isCurrentlyFav ? "Team unfollowed" : "Team saved to profile",
+          body: isCurrentlyFav
+            ? `Removed ${teamName ?? teamId} from your game-day alerts.`
+            : `Live score updates enabled for ${teamName ?? teamId}.`,
+          type: "info",
+        });
+        return !isCurrentlyFav;
+      }
 
       try {
         const res = isCurrentlyFav
@@ -268,6 +347,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const markNotificationRead = useCallback(async (id?: string) => {
+    if (IS_STATIC_MODE) {
+      setNotifications((prev) =>
+        prev.map((n) => (!id || n.id === id ? { ...n, isRead: true } : n))
+      );
+      setUnreadCount((prev) => (id ? Math.max(0, prev - 1) : 0));
+      return;
+    }
     if (!userIdRef.current) return;
     try {
       const res = await fetch("/api/notifications", {
@@ -286,6 +372,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const updatePreferences = useCallback(
     async (patch: Partial<NotificationPrefsDTO>) => {
+      if (IS_STATIC_MODE) {
+        setPreferences((prev) => {
+          const next = { ...prev, ...patch };
+          try {
+            localStorage.setItem("pulsescore_prefs", JSON.stringify(next));
+          } catch {}
+          return next;
+        });
+        pushToast({
+          title: "Alert preferences saved",
+          body: "Saved locally in demo mode.",
+          type: "info",
+        });
+        return;
+      }
       if (!userIdRef.current) return;
       setPreferences((prev) => ({ ...prev, ...patch }));
       try {
@@ -310,7 +411,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const logout = useCallback(async () => {
-    await fetch("/api/auth/logout", { method: "POST" });
+    if (IS_STATIC_MODE) {
+      try {
+        localStorage.removeItem("pulsescore_user");
+      } catch {}
+    } else {
+      await fetch("/api/auth/logout", { method: "POST" });
+    }
     setUser(null);
     setFavoriteTeamIds(new Set());
     setNotifications([]);
@@ -325,6 +432,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const triggerSync = useCallback(
     async (mode: "sync" | "tick" = "sync") => {
+      if (IS_STATIC_MODE) {
+        const res = createStaticTick(staticGamesRef.current);
+        if (res) {
+          staticGamesRef.current = res.updatedGames;
+          setLastUpdate(res.payload);
+          applyScoreFlash(
+            res.payload.gameId ?? "",
+            res.payload.scoringTeamId,
+            Boolean(res.payload.isLeadChange)
+          );
+          if (userIdRef.current && res.payload.play) {
+            const notif: NotificationDTO = {
+              id: `n-${Date.now()}`,
+              teamId: res.payload.scoringTeamId ?? null,
+              gameId: res.payload.gameId ?? null,
+              type: res.payload.isLeadChange ? "lead_change" : "score",
+              title: res.payload.isLeadChange ? "Lead Change!" : "Live Score Update",
+              body: res.payload.play.description,
+              isRead: false,
+              createdAt: new Date().toISOString(),
+            };
+            setNotifications((prev) => [notif, ...prev].slice(0, 25));
+            setUnreadCount((c) => c + 1);
+          }
+          if (mode === "sync") {
+            pushToast({
+              title: "Scoreboard refreshed",
+              body: res.payload.play?.headline ?? "Live demo play triggered.",
+              type: "info",
+            });
+          }
+        }
+        return;
+      }
       try {
         const res = await fetch("/api/games/sync", {
           method: "POST",

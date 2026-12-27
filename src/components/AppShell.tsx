@@ -17,6 +17,7 @@ import {
 import { LiveTicker } from "./LiveTicker";
 import { NotificationsDrawer } from "./NotificationsDrawer";
 import { useApp } from "./AppProvider";
+import { IS_STATIC_MODE } from "@/lib/static-data";
 import { cn, getInitials } from "@/lib/utils";
 
 const NAV_ITEMS = [
@@ -125,7 +126,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 )}
               />
               {sseStatus === "live"
-                ? "SSE Live"
+                ? IS_STATIC_MODE
+                  ? "Live Demo"
+                  : "SSE Live"
                 : sseStatus === "connecting"
                   ? "Connecting"
                   : "Reconnecting"}

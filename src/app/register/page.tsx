@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Activity, ArrowRight, CheckCircle2 } from "lucide-react";
 import { useApp } from "@/components/AppProvider";
+import { IS_STATIC_MODE, STATIC_DEMO_FAVORITES } from "@/lib/static-data";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -20,6 +21,31 @@ export default function RegisterPage() {
     e.preventDefault();
     setError("");
     setLoading(true);
+    if (IS_STATIC_MODE) {
+      try {
+        localStorage.setItem(
+          "pulsescore_user",
+          JSON.stringify({
+            id: `user-${Date.now()}`,
+            email,
+            displayName,
+            favoriteLeague,
+            timezone: "UTC",
+            createdAt: new Date().toISOString(),
+          })
+        );
+        localStorage.setItem("pulsescore_favs", JSON.stringify(STATIC_DEMO_FAVORITES));
+      } catch {}
+      await refreshAuth();
+      pushToast({
+        title: "Account created!",
+        body: "Welcome to PulseScore live demo.",
+        type: "info",
+      });
+      setLoading(false);
+      router.push("/profile");
+      return;
+    }
     try {
       const res = await fetch("/api/auth/register", {
         method: "POST",

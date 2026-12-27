@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useApp } from "./AppProvider";
+import { getStaticGames, IS_STATIC_MODE } from "@/lib/static-data";
 import type { GameDTO } from "@/lib/types";
 import { cn, formatGameTime, formatPeriodLabel } from "@/lib/utils";
 
@@ -11,6 +12,10 @@ export function LiveTicker() {
   const [games, setGames] = useState<GameDTO[]>([]);
 
   useEffect(() => {
+    if (IS_STATIC_MODE) {
+      setGames(getStaticGames().slice(0, 24));
+      return;
+    }
     fetch("/api/games", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {

@@ -6,6 +6,7 @@ import { Bell, Check, Shield, Star, User } from "lucide-react";
 import type { LeagueDTO, NotificationPrefsDTO, TeamDTO } from "@/lib/types";
 import { TeamBadge } from "./TeamBadge";
 import { useApp } from "./AppProvider";
+import { IS_STATIC_MODE } from "@/lib/static-data";
 import { cn, formatRecord, getInitials } from "@/lib/utils";
 
 interface ProfileClientProps {
@@ -55,6 +56,22 @@ export function ProfileClient({ teams, leagues }: ProfileClientProps) {
     e.preventDefault();
     if (!user) return;
     setSavingProfile(true);
+    if (IS_STATIC_MODE) {
+      try {
+        localStorage.setItem(
+          "pulsescore_user",
+          JSON.stringify({ ...user, displayName: displayName || user.displayName, favoriteLeague })
+        );
+      } catch {}
+      await refreshAuth();
+      pushToast({
+        title: "Profile updated",
+        body: "Saved locally in live demo mode.",
+        type: "info",
+      });
+      setSavingProfile(false);
+      return;
+    }
     try {
       const res = await fetch("/api/auth/profile", {
         method: "PATCH",
