@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: pulsescore-live-sports-tracker
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm run start
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: pulsescore-db
+          property: connectionString
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: SPORTS_API_PROVIDER
+        value: auto
+      - key: LIVE_TICK_MS
+        value: "3500"
+      - key: NODE_ENV
+        value: production
+
+databases:
+  - name: pulsescore-db
+    plan: free
+    databaseName: live_sports_tracker
+    user: pulsescore
